@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"fmt"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/otel/trace"
 	"log/slog"
 	"net/http"
 	"service1/cmd/service1/config"
@@ -11,11 +13,12 @@ import (
 
 // Server представляет основной сервер приложения
 type Server struct {
-	config     *config.Config
-	httpClient *http.Client
-	httpServer *http.Server
-	Logger     *slog.Logger
-	metrics    *requestMetrics
+	config      *config.Config
+	httpClient  *http.Client
+	httpServer  *http.Server
+	Logger      *slog.Logger
+	metrics     *requestMetrics
+	otelMetrics *otelMetrics
 }
 
 // NewServer создает новый экземпляр сервера
@@ -26,14 +29,18 @@ func NewServer(config *config.Config) *Server {
 	s := &Server{
 		config: config,
 		httpClient: &http.Client{
-			Timeout: config.Timeout,
+			Timeout:   config.Timeout,
+			Transport: otelhttp.NewTransport(http.DefaultTransport),
 		},
-		Logger:  logger,
-		metrics: newRequestMetrics(),
+		Logger:      logger,
+		metrics:     newRequestMetrics(),
+		otelMetrics: newOtelMetrics(),
 	}
 	s.metrics.probe = s.probeDictionary
 	return s
 }
+
+func (s *Server) SetLogger(logger *slog.Logger) { s.Logger = logger }
 
 func (s *Server) probeDictionary(ctx context.Context) bool {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.config.DictionaryServiceURL+"/api/v1/health", nil)
@@ -66,7 +73,7 @@ func (s *Server) Start() error {
 	// Создаём HTTP сервер
 	s.httpServer = &http.Server{
 		Addr:         addr,
-		Handler:      s.loggerMiddleware(mux),
+		Handler:      tracedHandler(s.loggerMiddleware(mux)),
 		ReadTimeout:  10 * time.Second,  // Таймаут на чтение запроса
 		WriteTimeout: 30 * time.Second,  // Таймаут на запись ответа
 		IdleTimeout:  120 * time.Second, // Таймаут для keep-alive соединений
@@ -114,10 +121,12 @@ func (s *Server) loggerMiddleware(next http.Handler) http.Handler {
 		next.ServeHTTP(rw, r)
 		if r.URL.Path != "/metrics" {
 			s.metrics.observe(r.Method, r.URL.Path, rw.status, time.Since(start))
+			s.otelMetrics.observeHTTP(r.Context(), r.Method, r.URL.Path, rw.status, time.Since(start))
 		}
 
 		// Логируем завершение запроса
-		s.Logger.Info("Запрос обработан",
+		s.Logger.InfoContext(r.Context(), "Запрос обработан",
+			slog.String("trace_id", trace.SpanFromContext(r.Context()).SpanContext().TraceID().String()),
 			slog.String("method", r.Method),
 			slog.String("path", r.URL.Path),
 			slog.Int("status", rw.status),

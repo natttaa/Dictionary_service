@@ -27,7 +27,7 @@ CLI-приложение для изучения иностранных слов
 
 ## Быстрый старт
 
-Команды ниже выполняются в PowerShell из корня репозитория `Dictionary_service`. Для работы нужны Go 1.24+ и доступ к PostgreSQL из `service2/config/service2.json`. Сервисы запускаются из **разных каталогов**, поскольку у каждого свой `go.mod`.
+Команды ниже выполняются в PowerShell из корня репозитория `Dictionary_service`. Для работы нужны Go 1.25+ и доступ к PostgreSQL из `service2/config/service2.json`. Сервисы запускаются из **разных каталогов**, поскольку у каждого свой `go.mod`.
 
 Перед запуском проверьте в `service2/config/service2.json` параметры `database.host`, `database.port`, `database.user`, `database.password`, `database.dbname` и `database.ssl_mode`. Не публикуйте пароль в README или коммитах. Адрес БД должен быть доступен с компьютера, где работает Сервис-2; для внутреннего адреса может понадобиться VPN.
 
@@ -65,32 +65,48 @@ go run cmd/cli/main.go --list-languages
 
 ## Мониторинг в Grafana
 
-Оба сервиса отдают метрики запросов по адресу `/metrics`. Prometheus собирает их каждые 10 секунд, а Grafana показывает доступность сервисов, запросы по API-методам, накопленное число ошибок по HTTP-кодам и API-методам, долю ошибок и среднее время ответа. Накопленные ошибки считаются с запуска каждого сервиса и сбрасываются при его перезапуске. Blackbox Exporter проверяет `/api/v1/health` обоих сервисов: проверка Сервиса-2 включает соединение с PostgreSQL, а проверка Сервиса-1 проходит всю цепочку до БД. Docker Compose запускает Prometheus, Grafana и Blackbox Exporter; сами Go-сервисы по-прежнему запускаются на компьютере командами из раздела «Быстрый старт».
+При запуске с `OTEL_EXPORTER_OTLP_ENDPOINT` оба Go-сервиса отправляют метрики, трассы и структурированные логи через OpenTelemetry SDK по OTLP/HTTP в Collector. Collector направляет метрики в Prometheus, трассы в Tempo, логи в Loki. Grafana подключена ко всем трём источникам. HTTP-запросы между сервисами передают W3C trace context. Лог завершения HTTP-запроса связан с его трассой. Blackbox Exporter по-прежнему проверяет `/api/v1/health` обоих сервисов.
 
-Сервис-2 также отдаёт `dictionary_sql_queries_total` и `dictionary_sql_query_duration_seconds_sum/_count`. SQL-панели показывают количество запросов по операциям, их среднюю длительность и результаты по кодам: `OK` — успешно, `NO_ROWS` — строка не найдена, `OTHER` — ошибка без SQLSTATE, остальные значения — коды PostgreSQL SQLSTATE. В метрики не попадают текст SQL, параметры запроса, проверки соединения `/health` и начальное подключение к БД. Счётчики и средняя длительность считаются с запуска Сервиса-2; до первого SQL-запроса панели могут показывать `No data`.
+Метрики HTTP включают количество и длительность запросов с атрибутами `http.request.method`, `http.route`, `http.response.status_code`. Метрики SQL включают количество и длительность операций с атрибутами `db.system.name`, `db.operation.name`, `dictionary.sql.result_code`; значения результата — `OK`, `NO_ROWS`, `OTHER` или SQLSTATE. Текст SQL и его параметры в метрики не попадают. Старый `/metrics` остаётся для совместимости, но Prometheus его больше не опрашивает.
 
-1. Запустите Docker и оба Go-сервиса на том же компьютере. Для Сервиса-2 нужно работающее соединение с PostgreSQL.
+1. Запустите Docker. Для Сервиса-2 нужно работающее соединение с PostgreSQL.
 2. Из корня `Dictionary_service` запустите мониторинг:
 
    ```powershell
    docker compose -f monitoring/compose.yaml up --build -d
    ```
 
-3. Docker сам выберет свободные порты на компьютере. Узнайте их командами:
+   Убедитесь, что все контейнеры имеют статус `Up`: `docker compose -f monitoring/compose.yaml ps`. Collector доступен локальным сервисам по `http://127.0.0.1:4318`.
+
+3. Запустите оба Go-сервиса в отдельных терминалах с переменной окружения `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`. Например, на Fedora:
+
+   ```bash
+   cd service2
+   OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 go run .
+   ```
+
+   ```bash
+   cd service1
+   OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 go run cmd/service1/main.go
+   ```
+
+   В PowerShell используйте `$env:OTEL_EXPORTER_OTLP_ENDPOINT='http://127.0.0.1:4318'` перед `go run` в каждом терминале.
+
+4. Откройте Grafana и Prometheus на опубликованных портах:
 
    ```powershell
    docker compose -f monitoring/compose.yaml port grafana 3000
    docker compose -f monitoring/compose.yaml port prometheus 9093
    ```
 
-   Команды выведут адреса вида `127.0.0.1:49152`. Откройте первый адрес в браузере — это Grafana. При первом запуске войдите с логином `admin` и паролем `admin`, затем смените пароль. Готовый дашборд находится в папке **Dictionary service** под названием **Dictionary services**.
-4. По второму адресу откройте путь `/targets`: у `service1`, `service2` и обеих целей `health` должно быть состояние `UP`. `UP` у цели `health` означает, что Prometheus получил ответ от Blackbox Exporter; результат самой проверки показывает метрика `probe_success` и панель «Проверка цепочки сервисов и БД». Выполните `go run cmd/cli/main.go --health` из каталога `service1`, чтобы появились первые данные о запросах. Графики скорости и времени ответа заполнятся после нескольких запросов и двух сборов метрик.
+   Откройте первый адрес в браузере — это Grafana. При первом запуске войдите с логином `admin` и паролем `admin`, затем смените пароль. Готовый дашборд находится в папке **Dictionary service** под названием **Dictionary services**. В Explore доступны источники Tempo и Loki.
+5. Проверьте `/targets` в Prometheus: цели `health` должны быть `UP`. Метрики сервисов приходят через OTLP и потому не отображаются как scrape-цели. Выполните `go run cmd/cli/main.go --health` из каталога `service1`, затем в Prometheus выполните запрос `dictionary_http_requests_total{job="service1"}`. В Grafana Explore выберите Tempo для трасс и Loki для логов.
 
-Prometheus слушает порт `9093` внутри контейнера; Grafana обращается к нему по адресу `prometheus:9093`. Назначенные Docker внешние порты могут измениться при пересоздании контейнеров.
+Prometheus слушает порт `9093` внутри контейнера, а с компьютера доступен на `127.0.0.1:19093`; Grafana доступна на `127.0.0.1:13000`, Collector — на `127.0.0.1:4318`. Если эти порты заняты, измените `published` в `monitoring/compose.yaml` и адрес Collector в переменной окружения сервисов.
 
 Конфигурация Prometheus и файлы Grafana копируются в Docker-образы при сборке. Это устраняет проблемы с доступом к примонтированным файлам на Fedora. После изменения файлов в `monitoring` пересоберите образы командой `docker compose -f monitoring/compose.yaml up --build -d --force-recreate`.
 
-Остановить мониторинг: `docker compose -f monitoring/compose.yaml down`. Данные Grafana и Prometheus хранятся в Docker volumes и сохраняются при обычной остановке. Если сервис недоступен, проверьте его терминал и адреса `localhost:8081`/`localhost:8083`; контейнеры обращаются к ним через `host.docker.internal`.
+Остановить мониторинг: `docker compose -f monitoring/compose.yaml down`. Данные Grafana, Prometheus, Tempo и Loki хранятся в Docker volumes и сохраняются при обычной остановке. Если сервис недоступен, проверьте его терминал и адреса `localhost:8081`/`localhost:8083`; Blackbox Exporter обращается к ним через `host.docker.internal`.
 
 ## Команды CLI
 
@@ -281,5 +297,5 @@ $ go run cmd/cli/main.go --source zh --target ru --word "nonexistent"
 
 ## Требования
 
-- Go 1.24+
+- Go 1.25+
 - PostgreSQL 14+
