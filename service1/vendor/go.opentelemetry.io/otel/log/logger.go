@@ -1,7 +1,7 @@
 // Copyright The OpenTelemetry Authors
 // SPDX-License-Identifier: Apache-2.0
 
-package log
+package log // import "go.opentelemetry.io/otel/log"
 
 import (
 	"context"
@@ -36,8 +36,7 @@ type Logger interface {
 	//
 	// This is useful for users that want to know if a [Record]
 	// will be processed or dropped before they perform complex operations to
-	// construct the [Record]. Callers should invoke Enabled before each call
-	// to [Logger.Emit] because the enabled state may change over time.
+	// construct the [Record].
 	//
 	// The passed param is likely to be a partial record information being
 	// provided (e.g a param with only the Severity set).
@@ -75,17 +74,10 @@ type LoggerConfig struct {
 	attrs     attribute.Set
 }
 
-type experimentalOption interface {
-	Experimental()
-}
-
 // NewLoggerConfig returns a new [LoggerConfig] with all the options applied.
 func NewLoggerConfig(options ...LoggerOption) LoggerConfig {
 	var c LoggerConfig
 	for _, opt := range options {
-		if _, ok := opt.(experimentalOption); ok {
-			continue
-		}
 		c = opt.applyLogger(c)
 	}
 	return c

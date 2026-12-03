@@ -1,7 +1,7 @@
 // Copyright The OpenTelemetry Authors
 // SPDX-License-Identifier: Apache-2.0
 
-package otlploghttp
+package otlploghttp // import "go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
 
 import (
 	"context"
@@ -26,9 +26,9 @@ var _ log.Exporter = (*Exporter)(nil)
 //
 // It is recommended to use it with a [BatchProcessor]
 // or other processor exporting records asynchronously.
-func New(ctx context.Context, options ...Option) (*Exporter, error) {
+func New(_ context.Context, options ...Option) (*Exporter, error) {
 	cfg := newConfig(options)
-	c, err := newHTTPClient(ctx, cfg)
+	c, err := newHTTPClient(cfg)
 	if err != nil {
 		return nil, err
 	}

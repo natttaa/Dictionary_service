@@ -1,13 +1,11 @@
 // Copyright The OpenTelemetry Authors
 // SPDX-License-Identifier: Apache-2.0
 
-package log
+package log // import "go.opentelemetry.io/otel/log"
 
 import (
 	"slices"
 	"time"
-
-	"go.opentelemetry.io/otel/attribute"
 )
 
 // attributesInlineCount is the number of attributes that are efficiently
@@ -27,8 +25,7 @@ type Record struct {
 	observedTimestamp time.Time
 	severity          Severity
 	severityText      string
-	body              attribute.Value
-	err               error
+	body              Value
 
 	// The fields below are for optimizing the implementation of Attributes and
 	// AddAttributes. This design is borrowed from the slog Record type:
@@ -37,7 +34,7 @@ type Record struct {
 	// Allocation optimization: an inline array sized to hold
 	// the majority of log calls (based on examination of open-source
 	// code). It holds the start of the list of attributes.
-	front [attributesInlineCount]attribute.KeyValue
+	front [attributesInlineCount]KeyValue
 
 	// The number of attributes in front.
 	nFront int
@@ -46,7 +43,7 @@ type Record struct {
 	// Invariants:
 	//   - len(back) > 0 if nFront == len(front)
 	//   - Unused array elements are zero-ed. Used to detect mistakes.
-	back []attribute.KeyValue
+	back []KeyValue
 }
 
 // EventName returns the event name.
@@ -57,7 +54,6 @@ func (r *Record) EventName() string {
 
 // SetEventName sets the event name.
 // A log record with non-empty event name is interpreted as an event record.
-// Event names should uniquely identify the event's attribute and body structure.
 func (r *Record) SetEventName(s string) {
 	r.eventName = s
 }
@@ -105,28 +101,18 @@ func (r *Record) SetSeverityText(text string) {
 }
 
 // Body returns the body of the log record.
-func (r *Record) Body() attribute.Value {
+func (r *Record) Body() Value {
 	return r.body
 }
 
 // SetBody sets the body of the log record.
-func (r *Record) SetBody(v attribute.Value) {
+func (r *Record) SetBody(v Value) {
 	r.body = v
 }
 
-// Err returns the associated error if one has been set.
-func (r *Record) Err() error {
-	return r.err
-}
-
-// SetErr sets the associated error. Passing nil clears the error.
-func (r *Record) SetErr(err error) {
-	r.err = err
-}
-
 // WalkAttributes walks all attributes the log record holds by calling f for
-// each on each [attribute.KeyValue] in the [Record]. Iteration stops if f returns false.
-func (r *Record) WalkAttributes(f func(attribute.KeyValue) bool) {
+// each on each [KeyValue] in the [Record]. Iteration stops if f returns false.
+func (r *Record) WalkAttributes(f func(KeyValue) bool) {
 	for i := 0; i < r.nFront; i++ {
 		if !f(r.front[i]) {
 			return
@@ -140,7 +126,7 @@ func (r *Record) WalkAttributes(f func(attribute.KeyValue) bool) {
 }
 
 // AddAttributes adds attributes to the log record.
-func (r *Record) AddAttributes(attrs ...attribute.KeyValue) {
+func (r *Record) AddAttributes(attrs ...KeyValue) {
 	var i int
 	for i = 0; i < len(attrs) && r.nFront < len(r.front); i++ {
 		a := attrs[i]
