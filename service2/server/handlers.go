@@ -321,6 +321,11 @@ func pickCorrectTranslation(userTranslation string, translations map[string]stri
 			return v
 		}
 	}
+	// Chinese pinyin is stored with tone numbers (for example, ya1zi).
+	// A user may omit the number; keep the stored form as the correct answer.
+	if chinese := translations["zh"]; chinese != "" && samePinyinWithoutTones(user, chinese) {
+		return chinese
+	}
 	if lang := detectLang(user); lang != "" {
 		if v, ok := translations[lang]; ok && v != "" {
 			return v
@@ -332,6 +337,19 @@ func pickCorrectTranslation(userTranslation string, translations map[string]stri
 		}
 	}
 	return ""
+}
+
+func samePinyinWithoutTones(user, stored string) bool {
+	var normalized strings.Builder
+	hasTone := false
+	for _, r := range strings.TrimSpace(stored) {
+		if r >= '1' && r <= '5' {
+			hasTone = true
+			continue
+		}
+		normalized.WriteRune(r)
+	}
+	return hasTone && strings.EqualFold(user, normalized.String())
 }
 
 // detectLang определяет язык строки по диапазонам Unicode. Возвращает "" если не распознан.
