@@ -27,15 +27,17 @@ CLI-приложение для изучения иностранных слов
 
 ## Быстрый старт
 
-Команды ниже выполняются в PowerShell из корня репозитория `Dictionary_service`. Для работы нужны Go 1.25+ и доступ к PostgreSQL из `service2/config/service2.json`. Сервисы запускаются из **разных каталогов**, поскольку у каждого свой `go.mod`.
+Для работы нужны Go 1.24+, Docker Compose и доступ к PostgreSQL. Сначала перейдите в корень репозитория `Dictionary_service` — каталог, где находятся `README.md`, `monitoring/`, `service1/` и `service2/`. На Fedora и в PowerShell команды `cd service2` и `cd service1` ниже выполняются **из этого корня**, каждый раз в новом терминале. У каждого сервиса свой `go.mod`.
 
 Перед запуском проверьте в `service2/config/service2.json` параметры `database.host`, `database.port`, `database.user`, `database.password`, `database.dbname` и `database.ssl_mode`. Не публикуйте пароль в README или коммитах. Адрес БД должен быть доступен с компьютера, где работает Сервис-2; для внутреннего адреса может понадобиться VPN.
 
+Чтобы данные появились в Grafana, сначала запустите Docker Compose **из корня `Dictionary_service`**: `docker compose -f monitoring/compose.yaml up --build -d`. Затем выполните шаги ниже. На PowerShell перед каждой командой `go run` для сервисов задайте переменную: `$env:OTEL_EXPORTER_OTLP_ENDPOINT='http://127.0.0.1:4318'`; в примерах ниже показан синтаксис Bash для Fedora.
+
 ### 1. Сервис-2 (терминал 1)
 
-```powershell
-cd .\service2
-go run .
+```bash
+cd service2
+OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 go run .
 ```
 
 Оставьте терминал открытым. Дождитесь сообщений `Подключение к PostgreSQL успешно установлено` и `Запуск сервера` с адресом `:8083`. Если подключение к БД не удалось, сначала проверьте её адрес, учётные данные, доступ по сети и VPN.
@@ -44,9 +46,9 @@ go run .
 
 Откройте новый терминал **из корня `Dictionary_service`**:
 
-```powershell
-cd .\service1
-go run cmd/service1/main.go
+```bash
+cd service1
+OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 go run cmd/service1/main.go
 ```
 
 Оставьте и этот терминал открытым. В журнале должно появиться `Запуск сервера` с адресом `:8081`.
@@ -55,13 +57,13 @@ go run cmd/service1/main.go
 
 Откройте третий терминал **из корня `Dictionary_service`**:
 
-```powershell
-cd .\service1
+```bash
+cd service1
 go run cmd/cli/main.go --health
 go run cmd/cli/main.go --list-languages
 ```
 
-При успешном запуске проверка выводит `Статус сервиса: healthy` и `Словарный сервис: ok`. Если выводится `unhealthy`, проверьте журнал Сервиса-2 и соединение с PostgreSQL. Для остановки серверов нажмите `Ctrl+C` в первых двух терминалах.
+В PowerShell строку с `OTEL_EXPORTER_OTLP_ENDPOINT=... go run ...` замените на две команды: установку переменной выше и соответствующую `go run ...`. При успешном запуске проверка выводит `Статус сервиса: healthy` и `Словарный сервис: ok`. Если выводится `unhealthy`, проверьте журнал Сервиса-2 и соединение с PostgreSQL. Для остановки серверов нажмите `Ctrl+C` в первых двух терминалах.
 
 ## Мониторинг в Grafana
 
@@ -70,7 +72,7 @@ go run cmd/cli/main.go --list-languages
 Метрики HTTP включают количество и длительность запросов с атрибутами `http.request.method`, `http.route`, `http.response.status_code`. Метрики SQL включают количество и длительность операций с атрибутами `db.system.name`, `db.operation.name`, `dictionary.sql.result_code`; значения результата — `OK`, `NO_ROWS`, `OTHER` или SQLSTATE. Текст SQL и его параметры в метрики не попадают. Старый `/metrics` остаётся для совместимости, но Prometheus его больше не опрашивает.
 
 1. Запустите Docker. Для Сервиса-2 нужно работающее соединение с PostgreSQL.
-2. Из корня `Dictionary_service` запустите мониторинг:
+2. Из корня `Dictionary_service` (каталог с `monitoring/compose.yaml`) запустите мониторинг:
 
    ```powershell
    docker compose -f monitoring/compose.yaml up --build -d
@@ -78,7 +80,7 @@ go run cmd/cli/main.go --list-languages
 
    Убедитесь, что все контейнеры имеют статус `Up`: `docker compose -f monitoring/compose.yaml ps`. Collector доступен локальным сервисам по `http://127.0.0.1:4318`.
 
-3. Запустите оба Go-сервиса в отдельных терминалах с переменной окружения `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`. Например, на Fedora:
+3. Из корня `Dictionary_service` в отдельных терминалах запустите оба Go-сервиса с переменной окружения `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`. На Fedora:
 
    ```bash
    cd service2
@@ -90,7 +92,7 @@ go run cmd/cli/main.go --list-languages
    OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 go run cmd/service1/main.go
    ```
 
-   В PowerShell используйте `$env:OTEL_EXPORTER_OTLP_ENDPOINT='http://127.0.0.1:4318'` перед `go run` в каждом терминале.
+   В PowerShell используйте `$env:OTEL_EXPORTER_OTLP_ENDPOINT='http://127.0.0.1:4318'` перед `go run` в каждом терминале. Эти команды рассчитаны на Docker и Go-сервисы на **одном компьютере**.
 
 4. Откройте Grafana и Prometheus на опубликованных портах:
 
@@ -238,10 +240,10 @@ go run cmd/cli/main.go --health
 
 Тесты запускаются отдельно в каждом модуле:
 
-```powershell
-cd .\service2
+```bash
+cd service2
 go test ./... -v
-cd ..\service1
+cd ../service1
 go test ./... -v
 ```
 
@@ -297,5 +299,5 @@ $ go run cmd/cli/main.go --source zh --target ru --word "nonexistent"
 
 ## Требования
 
-- Go 1.25+
+- Go 1.24+
 - PostgreSQL 14+
