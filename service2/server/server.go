@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v4"
 	"github.com/jackc/pgx/v4/pgxpool"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // poolIface exposes only the pgxpool methods used by this server.
@@ -23,10 +24,12 @@ type poolIface interface {
 
 // Server представляет основной сервер приложения
 type Server struct {
-	config  *config.Config
-	db      poolIface
-	logger  *slog.Logger
-	metrics *requestMetrics
+	config      *config.Config
+	db          poolIface
+	logger      *slog.Logger
+	metrics     *requestMetrics
+	otelMetrics *otelMetrics
+	httpServer  *http.Server
 }
 
 // NewServer создает новый экземпляр сервера
@@ -34,15 +37,18 @@ func NewServer(cfg *config.Config) *Server {
 	logger := cfg.SetupLogger()
 
 	s := &Server{
-		config:  cfg,
-		logger:  logger,
-		metrics: newRequestMetrics(),
+		config:      cfg,
+		logger:      logger,
+		metrics:     newRequestMetrics(),
+		otelMetrics: newOtelMetrics(),
 	}
 	s.metrics.probe = func(ctx context.Context) bool {
 		return s.db != nil && s.db.Ping(ctx) == nil
 	}
 	return s
 }
+
+func (s *Server) SetLogger(logger *slog.Logger) { s.logger = logger }
 
 // Start запускает HTTP сервер
 func (s *Server) Start(cfg *config.Config) error {
@@ -71,7 +77,15 @@ func (s *Server) Start(cfg *config.Config) error {
 		slog.Duration("timeout", s.config.Timeout),
 	)
 
-	return http.ListenAndServe(addr, s.loggerMiddleware(mux))
+	s.httpServer = &http.Server{Addr: addr, Handler: tracedHandler(s.loggerMiddleware(mux))}
+	return s.httpServer.ListenAndServe()
+}
+
+func (s *Server) Stop(ctx context.Context) error {
+	if s.httpServer == nil {
+		return nil
+	}
+	return s.httpServer.Shutdown(ctx)
 }
 
 // connectToDatabase устанавливает подключение к PostgreSQL через pgxpool
@@ -138,9 +152,11 @@ func (s *Server) loggerMiddleware(next http.Handler) http.Handler {
 		next.ServeHTTP(rec, r)
 		if r.URL.Path != "/metrics" {
 			s.metrics.observe(r.Method, r.URL.Path, rec.status, time.Since(start))
+			s.otelMetrics.observeHTTP(r.Context(), r.Method, r.URL.Path, rec.status, time.Since(start))
 		}
 
-		s.logger.Info("Запрос обработан",
+		s.logger.InfoContext(r.Context(), "Запрос обработан",
+			slog.String("trace_id", trace.SpanFromContext(r.Context()).SpanContext().TraceID().String()),
 			slog.String("method", r.Method),
 			slog.String("path", r.URL.Path),
 			slog.Int("status", rec.status),

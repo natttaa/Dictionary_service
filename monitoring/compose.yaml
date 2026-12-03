@@ -7,6 +7,7 @@ services:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
       - --web.listen-address=:9093
+      - --web.enable-otlp-receiver
     volumes:
       - prometheus-data:/prometheus
     extra_hosts:
@@ -39,8 +40,47 @@ services:
         published: "13000"
     depends_on:
       - prometheus
+      - tempo
+      - loki
+    restart: unless-stopped
+
+  collector:
+    build:
+      context: .
+      dockerfile: collector.Dockerfile
+    command: ["--config=/etc/otelcol/config.yaml"]
+    ports:
+      - target: 4318
+        published: "4318"
+        host_ip: 127.0.0.1
+    depends_on:
+      - prometheus
+      - tempo
+      - loki
+    restart: unless-stopped
+
+  tempo:
+    build:
+      context: .
+      dockerfile: tempo.Dockerfile
+    user: "0"
+    command: ["-config.file=/etc/tempo.yaml"]
+    volumes:
+      - tempo-data:/var/tempo
+    restart: unless-stopped
+
+  loki:
+    build:
+      context: .
+      dockerfile: loki.Dockerfile
+    user: "0"
+    command: ["-config.file=/etc/loki/local-config.yaml"]
+    volumes:
+      - loki-data:/loki
     restart: unless-stopped
 
 volumes:
   prometheus-data:
   grafana-data:
+  tempo-data:
+  loki-data:

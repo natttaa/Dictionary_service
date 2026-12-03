@@ -462,7 +462,7 @@ func (s *Server) forwardToDictionary(r *http.Request) (*http.Response, error) {
 	}
 
 	// Создание нового запроса с тем же телом
-	req, err := http.NewRequest(r.Method, url, bytes.NewReader(bodyBytes))
+	req, err := http.NewRequestWithContext(r.Context(), r.Method, url, bytes.NewReader(bodyBytes))
 	if err != nil {
 		return nil, fmt.Errorf("не удалось создать запрос: %w", err)
 	}

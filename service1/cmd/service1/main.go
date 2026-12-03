@@ -23,8 +23,22 @@ func main() {
 	if err != nil {
 		log.Fatalf("Ошибка загрузки конфигурации: %v", err)
 	}
+	shutdown, logger, err := server.InitTelemetry(context.Background(), "service1")
+	if err != nil {
+		log.Fatalf("Ошибка OpenTelemetry: %v", err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := shutdown(ctx); err != nil {
+			log.Printf("Ошибка отправки телеметрии: %v", err)
+		}
+	}()
 
 	s := server.NewServer(config)
+	if logger != nil {
+		s.SetLogger(logger)
+	}
 
 	// Запускаем сервер
 	go func() {
