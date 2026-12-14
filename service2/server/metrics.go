@@ -74,7 +74,7 @@ func (m *requestMetrics) observeSQL(operation string, err error, elapsed time.Du
 
 func metricRoute(path string) string {
 	switch path {
-	case "/api/v1/translate", "/api/v1/health", "/api/v1/languages",
+	case "/healthz", "/readyz", "/api/v1/translate", "/api/v1/health", "/api/v1/languages",
 		"/api/v1/topics", "/api/v1/topics/words", "/api/v1/check-translation":
 		return path
 	default:

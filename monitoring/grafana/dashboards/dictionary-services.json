@@ -574,6 +574,161 @@
                                                        "mode":  "multi"
                                                    }
                                    }
-                   }
-               ]
+                   },
+  {
+    "id": 101,
+    "type": "timeseries",
+    "title": "Доступность операций за 5 минут",
+    "datasource": {
+      "type": "prometheus",
+      "uid": "dictionary-prometheus"
+    },
+    "gridPos": {
+      "x": 0,
+      "y": 68,
+      "w": 12,
+      "h": 8
+    },
+    "targets": [
+      {
+        "refId": "A",
+        "expr": "1 - (sum by (job) (rate(dictionary_operations_total{job=~\"service1|service2\",dictionary_outcome=\"failed\"}[5m])) or on(job) (0 * sum by (job) (rate(dictionary_operations_total{job=~\"service1|service2\",dictionary_outcome=~\"completed|not_found|failed\"}[5m])))) / (sum by (job) (rate(dictionary_operations_total{job=~\"service1|service2\",dictionary_outcome=~\"completed|not_found|failed\"}[5m])) > 0)",
+        "legendFormat": "{{job}}",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "dictionary-prometheus"
+        }
+      },
+      {
+        "refId": "B",
+        "expr": "vector(0.99)",
+        "legendFormat": "SLO",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "dictionary-prometheus"
+        }
+      }
+    ],
+    "fieldConfig": {
+      "defaults": {
+        "unit": "percentunit"
+      },
+      "overrides": []
+    }
+  },
+  {
+    "id": 102,
+    "type": "timeseries",
+    "title": "Средняя задержка HTTP 2xx за 5 минут",
+    "datasource": {
+      "type": "prometheus",
+      "uid": "dictionary-prometheus"
+    },
+    "gridPos": {
+      "x": 12,
+      "y": 68,
+      "w": 12,
+      "h": 8
+    },
+    "targets": [
+      {
+        "refId": "A",
+        "expr": "sum by (job) (rate(dictionary_http_request_duration_seconds_sum{job=~\"service1|service2\",http_route=~\"/api/v1/(translate|check-translation|languages|topics|topics/words)\",http_response_status_code=~\"2..\"}[5m])) / (sum by (job) (rate(dictionary_http_request_duration_seconds_count{job=~\"service1|service2\",http_route=~\"/api/v1/(translate|check-translation|languages|topics|topics/words)\",http_response_status_code=~\"2..\"}[5m])) > 0)",
+        "legendFormat": "{{job}}",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "dictionary-prometheus"
+        }
+      },
+      {
+        "refId": "B",
+        "expr": "vector(0.25)",
+        "legendFormat": "SLO",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "dictionary-prometheus"
+        }
+      }
+    ],
+    "fieldConfig": {
+      "defaults": {
+        "unit": "s"
+      },
+      "overrides": []
+    }
+  },
+  {
+    "id": 103,
+    "type": "timeseries",
+    "title": "Готовность сервисов",
+    "datasource": {
+      "type": "prometheus",
+      "uid": "dictionary-prometheus"
+    },
+    "gridPos": {
+      "x": 0,
+      "y": 76,
+      "w": 12,
+      "h": 8
+    },
+    "targets": [
+      {
+        "refId": "A",
+        "expr": "probe_success{job=\"health\"}",
+        "legendFormat": "{{component}}",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "dictionary-prometheus"
+        }
+      },
+      {
+        "refId": "B",
+        "expr": "vector(1)",
+        "legendFormat": "Готов",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "dictionary-prometheus"
+        }
+      }
+    ],
+    "fieldConfig": {
+      "defaults": {
+        "unit": "none"
+      },
+      "overrides": []
+    }
+  },
+  {
+    "id": 104,
+    "type": "timeseries",
+    "title": "Операции словаря по результату",
+    "datasource": {
+      "type": "prometheus",
+      "uid": "dictionary-prometheus"
+    },
+    "gridPos": {
+      "x": 12,
+      "y": 76,
+      "w": 12,
+      "h": 8
+    },
+    "targets": [
+      {
+        "refId": "A",
+        "expr": "sum by (job, dictionary_operation, dictionary_outcome) (rate(dictionary_operations_total{job=~\"service1|service2\"}[$__rate_interval]))",
+        "legendFormat": "{{job}} {{dictionary_operation}} {{dictionary_outcome}}",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "dictionary-prometheus"
+        }
+      }
+    ],
+    "fieldConfig": {
+      "defaults": {
+        "unit": "ops"
+      },
+      "overrides": []
+    }
+  }
+]
 }

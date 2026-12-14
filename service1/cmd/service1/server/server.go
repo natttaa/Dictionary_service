@@ -3,12 +3,13 @@ package server
 import (
 	"context"
 	"fmt"
-	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
-	"go.opentelemetry.io/otel/trace"
 	"log/slog"
 	"net/http"
-	"service1/cmd/service1/config"
 	"time"
+
+	"service1/cmd/service1/config"
+
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
 // Server представляет основной сервер приложения
@@ -36,14 +37,16 @@ func NewServer(config *config.Config) *Server {
 		metrics:     newRequestMetrics(),
 		otelMetrics: newOtelMetrics(),
 	}
-	s.metrics.probe = s.probeDictionary
+	s.metrics.probe = func(ctx context.Context) bool {
+		return s.probeDictionary(ctx, "/api/v1/health")
+	}
 	return s
 }
 
 func (s *Server) SetLogger(logger *slog.Logger) { s.Logger = logger }
 
-func (s *Server) probeDictionary(ctx context.Context) bool {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.config.DictionaryServiceURL+"/api/v1/health", nil)
+func (s *Server) probeDictionary(ctx context.Context, path string) bool {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.config.DictionaryServiceURL+path, nil)
 	if err != nil {
 		return false
 	}
@@ -66,6 +69,8 @@ func (s *Server) Start() error {
 	mux.HandleFunc("/api/v1/topics", s.handleTopics)
 	mux.HandleFunc("/api/v1/topics/words", s.handleTopicWords)
 	mux.HandleFunc("/api/v1/check-translation", s.handleCheckTranslation)
+	mux.HandleFunc("GET /healthz", handleLiveness)
+	mux.HandleFunc("GET /readyz", s.handleReadiness)
 	mux.Handle("/metrics", s.metrics)
 
 	addr := fmt.Sprintf(":%d", s.config.Port)
@@ -110,7 +115,7 @@ func (s *Server) loggerMiddleware(next http.Handler) http.Handler {
 		start := time.Now()
 
 		// Логируем входящий запрос
-		s.Logger.Info("Входящий запрос",
+		requestLogger(r.Context(), s.Logger).InfoContext(r.Context(), "Входящий запрос",
 			slog.String("method", r.Method),
 			slog.String("path", r.URL.Path),
 			slog.String("remote_addr", r.RemoteAddr),
@@ -121,12 +126,11 @@ func (s *Server) loggerMiddleware(next http.Handler) http.Handler {
 		next.ServeHTTP(rw, r)
 		if r.URL.Path != "/metrics" {
 			s.metrics.observe(r.Method, r.URL.Path, rw.status, time.Since(start))
-			s.otelMetrics.observeHTTP(r.Context(), r.Method, r.URL.Path, rw.status, time.Since(start))
+			s.otelMetrics.observeHTTP(r.Context(), r.Method, metricRoute(r.URL.Path), rw.status, time.Since(start))
 		}
 
 		// Логируем завершение запроса
-		s.Logger.InfoContext(r.Context(), "Запрос обработан",
-			slog.String("trace_id", trace.SpanFromContext(r.Context()).SpanContext().TraceID().String()),
+		requestLogger(r.Context(), s.Logger).InfoContext(r.Context(), "Запрос обработан",
 			slog.String("method", r.Method),
 			slog.String("path", r.URL.Path),
 			slog.Int("status", rw.status),
@@ -144,4 +148,20 @@ type responseWriter struct {
 func (rw *responseWriter) WriteHeader(code int) {
 	rw.status = code
 	rw.ResponseWriter.WriteHeader(code)
+}
+
+func handleLiveness(w http.ResponseWriter, _ *http.Request) {
+	w.WriteHeader(http.StatusOK)
+}
+
+func (s *Server) handleReadiness(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+
+	if !s.probeDictionary(ctx, "/readyz") {
+		requestLogger(ctx, s.Logger).WarnContext(ctx, "Словарный сервис не готов")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
 }

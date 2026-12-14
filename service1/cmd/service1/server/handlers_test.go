@@ -300,7 +300,6 @@ func TestHandleLanguages(t *testing.T) {
 		method         string
 		dictionaryMock func() *httptest.Server
 		expectedStatus int
-		useMockData    bool
 	}{
 		{
 			name:   "successful languages fetch",
@@ -319,16 +318,14 @@ func TestHandleLanguages(t *testing.T) {
 				}))
 			},
 			expectedStatus: http.StatusOK,
-			useMockData:    false,
 		},
 		{
-			name:   "dictionary service unavailable - return mock data",
+			name:   "dictionary service unavailable",
 			method: http.MethodGet,
 			dictionaryMock: func() *httptest.Server {
 				return nil
 			},
-			expectedStatus: http.StatusOK,
-			useMockData:    true,
+			expectedStatus: http.StatusServiceUnavailable,
 		},
 		{
 			name:   "wrong method",
@@ -337,7 +334,6 @@ func TestHandleLanguages(t *testing.T) {
 				return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 			},
 			expectedStatus: http.StatusMethodNotAllowed,
-			useMockData:    false,
 		},
 	}
 
@@ -374,11 +370,6 @@ func TestHandleLanguages(t *testing.T) {
 				var response models.LanguagesResponse
 				err := json.NewDecoder(w.Body).Decode(&response)
 				require.NoError(t, err)
-
-				if tt.useMockData {
-					// Проверяем, что вернулись мок-данные (3 языка)
-					assert.GreaterOrEqual(t, len(response.Languages), 3)
-				}
 			}
 		})
 	}
@@ -390,7 +381,6 @@ func TestHandleTopics(t *testing.T) {
 		method         string
 		dictionaryMock func() *httptest.Server
 		expectedStatus int
-		useMockData    bool
 	}{
 		{
 			name:   "successful topics fetch",
@@ -406,16 +396,14 @@ func TestHandleTopics(t *testing.T) {
 				}))
 			},
 			expectedStatus: http.StatusOK,
-			useMockData:    false,
 		},
 		{
-			name:   "dictionary service unavailable - return mock data",
+			name:   "dictionary service unavailable",
 			method: http.MethodGet,
 			dictionaryMock: func() *httptest.Server {
 				return nil
 			},
-			expectedStatus: http.StatusOK,
-			useMockData:    true,
+			expectedStatus: http.StatusServiceUnavailable,
 		},
 		{
 			name:   "wrong method",
@@ -424,7 +412,6 @@ func TestHandleTopics(t *testing.T) {
 				return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 			},
 			expectedStatus: http.StatusMethodNotAllowed,
-			useMockData:    false,
 		},
 	}
 
@@ -461,11 +448,6 @@ func TestHandleTopics(t *testing.T) {
 				var response models.TopicsResponse
 				err := json.NewDecoder(w.Body).Decode(&response)
 				require.NoError(t, err)
-
-				if tt.useMockData {
-					// Проверяем, что вернулись мок-данные (5 тем)
-					assert.GreaterOrEqual(t, len(response.Topics), 5)
-				}
 			}
 		})
 	}

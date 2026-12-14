@@ -11,7 +11,6 @@ import (
 
 	"github.com/jackc/pgx/v4"
 	"github.com/jackc/pgx/v4/pgxpool"
-	"go.opentelemetry.io/otel/trace"
 )
 
 // poolIface exposes only the pgxpool methods used by this server.
@@ -68,6 +67,8 @@ func (s *Server) Start(cfg *config.Config) error {
 	mux.HandleFunc("/api/v1/topics", s.handleTopics)
 	mux.HandleFunc("/api/v1/topics/words", s.handleTopicWords)
 	mux.HandleFunc("/api/v1/check-translation", s.handleCheckTranslation)
+	mux.HandleFunc("GET /healthz", handleLiveness)
+	mux.HandleFunc("GET /readyz", s.handleReadiness)
 	mux.Handle("/metrics", s.metrics)
 
 	addr := fmt.Sprintf(":%d", s.config.Port)
@@ -152,15 +153,25 @@ func (s *Server) loggerMiddleware(next http.Handler) http.Handler {
 		next.ServeHTTP(rec, r)
 		if r.URL.Path != "/metrics" {
 			s.metrics.observe(r.Method, r.URL.Path, rec.status, time.Since(start))
-			s.otelMetrics.observeHTTP(r.Context(), r.Method, r.URL.Path, rec.status, time.Since(start))
+			s.otelMetrics.observeHTTP(r.Context(), r.Method, metricRoute(r.URL.Path), rec.status, time.Since(start))
 		}
 
-		s.logger.InfoContext(r.Context(), "Запрос обработан",
-			slog.String("trace_id", trace.SpanFromContext(r.Context()).SpanContext().TraceID().String()),
+		requestLogger(r.Context(), s.logger).InfoContext(r.Context(), "Запрос обработан",
 			slog.String("method", r.Method),
 			slog.String("path", r.URL.Path),
 			slog.Int("status", rec.status),
 			slog.Duration("duration", time.Since(start)),
 		)
 	})
+}
+
+func handleLiveness(w http.ResponseWriter, _ *http.Request) {
+	w.WriteHeader(http.StatusOK)
+}
+
+func (s *Server) handleReadiness(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+
+	s.handleHealth(w, r.WithContext(ctx))
 }

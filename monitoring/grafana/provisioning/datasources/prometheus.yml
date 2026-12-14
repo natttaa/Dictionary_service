@@ -18,8 +18,8 @@ datasources:
         datasourceUid: dictionary-loki
         spanStartTimeShift: -1m
         spanEndTimeShift: 1m
-        filterByTraceID: true
-        filterBySpanID: false
+        customQuery: true
+        query: '{service_name=~"service1|service2"} | trace_id="$${__trace.traceId}"'
   - name: Loki
     uid: dictionary-loki
     type: loki
@@ -29,6 +29,7 @@ datasources:
     jsonData:
       derivedFields:
         - name: TraceID
-          matcherRegex: 'trace_id=([a-f0-9]{32})'
+          matcherType: label
+          matcherRegex: '^trace_id$'
           datasourceUid: dictionary-tempo
           url: '$${__value.raw}'

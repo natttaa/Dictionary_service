@@ -21,6 +21,7 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // InitTelemetry sends all three signals to the local Collector over OTLP/HTTP.
@@ -65,6 +66,7 @@ func InitTelemetry(ctx context.Context, serviceName string) (func(context.Contex
 }
 
 type otelMetrics struct {
+	operations   metric.Int64Counter
 	httpRequests metric.Int64Counter
 	httpDuration metric.Float64Histogram
 	sqlQueries   metric.Int64Counter
@@ -77,7 +79,14 @@ func newOtelMetrics() *otelMetrics {
 	httpDuration, _ := m.Float64Histogram("dictionary_http_request_duration_seconds", metric.WithUnit("s"))
 	sqlQueries, _ := m.Int64Counter("dictionary_sql_queries", metric.WithDescription("SQL queries"))
 	sqlDuration, _ := m.Float64Histogram("dictionary_sql_query_duration_seconds", metric.WithUnit("s"))
-	return &otelMetrics{httpRequests, httpDuration, sqlQueries, sqlDuration}
+	operations, _ := m.Int64Counter("dictionary_operations", metric.WithDescription("Completed dictionary operations by outcome"))
+	return &otelMetrics{
+		operations:   operations,
+		httpRequests: httpRequests,
+		httpDuration: httpDuration,
+		sqlQueries:   sqlQueries,
+		sqlDuration:  sqlDuration,
+	}
 }
 
 func (m *otelMetrics) observeHTTP(ctx context.Context, method, route string, status int, elapsed time.Duration) {
@@ -87,6 +96,7 @@ func (m *otelMetrics) observeHTTP(ctx context.Context, method, route string, sta
 	attrs := metric.WithAttributes(attribute.String("http.request.method", method), attribute.String("http.route", route), attribute.Int("http.response.status_code", status))
 	m.httpRequests.Add(ctx, 1, attrs)
 	m.httpDuration.Record(ctx, elapsed.Seconds(), attrs)
+	m.observeOperation(ctx, method, route, status)
 }
 
 func (m *otelMetrics) observeSQL(ctx context.Context, operation, code string, elapsed time.Duration) {
@@ -102,4 +112,44 @@ func tracedHandler(next http.Handler) http.Handler {
 	return otelhttp.NewHandler(next, "dictionary.http", otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string {
 		return fmt.Sprintf("%s %s", r.Method, r.URL.Path)
 	}))
+}
+
+func requestLogger(ctx context.Context, logger *slog.Logger) *slog.Logger {
+	span := trace.SpanContextFromContext(ctx)
+	if span.IsValid() {
+		return logger.With("trace_id", span.TraceID().String(), "span_id", span.SpanID().String())
+	}
+	return logger
+}
+
+func (m *otelMetrics) observeOperation(ctx context.Context, method, route string, status int) {
+	var operation string
+	switch {
+	case method == http.MethodPost && route == "/api/v1/translate":
+		operation = "translate"
+	case method == http.MethodPost && route == "/api/v1/check-translation":
+		operation = "check_translation"
+	case method == http.MethodPost && route == "/api/v1/topics/words":
+		operation = "list_topic_words"
+	case method == http.MethodGet && route == "/api/v1/topics":
+		operation = "list_topics"
+	case method == http.MethodGet && route == "/api/v1/languages":
+		operation = "list_languages"
+	default:
+		return
+	}
+
+	outcome := "rejected"
+	switch {
+	case status >= 500:
+		outcome = "failed"
+	case status == http.StatusNotFound:
+		outcome = "not_found"
+	case status >= 200 && status < 300:
+		outcome = "completed"
+	}
+	m.operations.Add(ctx, 1, metric.WithAttributes(
+		attribute.String("dictionary.operation", operation),
+		attribute.String("dictionary.outcome", outcome),
+	))
 }

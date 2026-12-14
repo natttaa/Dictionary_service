@@ -8,4 +8,6 @@ COPY --chmod=644 grafana/provisioning/datasources/prometheus.yml /etc/grafana/pr
 COPY --chmod=644 grafana/provisioning/dashboards/dictionary.yml /etc/grafana/provisioning/dashboards/dictionary.yml
 COPY --chmod=644 grafana/dashboards/dictionary-services.json /etc/grafana/dashboards/dictionary-services.json
 
+COPY --chmod=644 grafana/provisioning/alerting/dictionary.json /etc/grafana/provisioning/alerting/dictionary.json
+
 USER 472:0

@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,23 +15,23 @@ import (
 func (s *Server) handleTranslate(w http.ResponseWriter, r *http.Request) {
 	// Проверка метода
 	if r.Method != http.MethodPost {
-		s.writeError(w, "METHOD_NOT_ALLOWED", "Разрешен только POST метод", http.StatusMethodNotAllowed)
+		s.writeError(r.Context(), w, "METHOD_NOT_ALLOWED", "Разрешен только POST метод", http.StatusMethodNotAllowed)
 		return
 	}
 
 	// Чтение тела запроса
 	bodyBytes, err := io.ReadAll(r.Body)
 	if err != nil {
-		s.Logger.Warn("Ошибка чтения тела запроса", slog.Any("error", err))
-		s.writeError(w, "INVALID_JSON", "Неверный формат запроса", http.StatusBadRequest)
+		requestLogger(r.Context(), s.Logger).WarnContext(r.Context(), "Ошибка чтения тела запроса", slog.Any("error", err))
+		s.writeError(r.Context(), w, "INVALID_JSON", "Неверный формат запроса", http.StatusBadRequest)
 		return
 	}
 
 	// Декодирование запроса
 	var req models.TranslateRequest
 	if err := json.Unmarshal(bodyBytes, &req); err != nil {
-		s.Logger.Warn("Ошибка декодирования запроса", slog.Any("error", err))
-		s.writeError(w, "INVALID_JSON", "Неверный формат запроса", http.StatusBadRequest)
+		requestLogger(r.Context(), s.Logger).WarnContext(r.Context(), "Ошибка декодирования запроса", slog.Any("error", err))
+		s.writeError(r.Context(), w, "INVALID_JSON", "Неверный формат запроса", http.StatusBadRequest)
 		return
 	}
 
@@ -39,12 +40,12 @@ func (s *Server) handleTranslate(w http.ResponseWriter, r *http.Request) {
 
 	// Валидация запроса
 	if err := s.validateTranslateRequest(&req); err != nil {
-		s.Logger.Warn("Ошибка валидации запроса", slog.Any("error", err))
-		s.writeError(w, "VALIDATION_FAILED", err.Error(), http.StatusBadRequest)
+		requestLogger(r.Context(), s.Logger).WarnContext(r.Context(), "Ошибка валидации запроса", slog.Any("error", err))
+		s.writeError(r.Context(), w, "VALIDATION_FAILED", err.Error(), http.StatusBadRequest)
 		return
 	}
 
-	s.Logger.Debug("Запрос на перевод",
+	requestLogger(r.Context(), s.Logger).DebugContext(r.Context(), "Запрос на перевод",
 		slog.String("source_lang", req.SourceLang),
 		slog.String("target_lang", req.TargetLang),
 		slog.String("word", req.Word),
@@ -53,8 +54,8 @@ func (s *Server) handleTranslate(w http.ResponseWriter, r *http.Request) {
 	// Перенаправление запроса к словарному сервису
 	resp, err := s.forwardToDictionary(r)
 	if err != nil {
-		s.Logger.Error("Ошибка при обращении к словарному сервису", slog.Any("error", err))
-		s.writeError(w, "SERVICE_UNAVAILABLE", "Словарный сервис недоступен", http.StatusServiceUnavailable)
+		requestLogger(r.Context(), s.Logger).ErrorContext(r.Context(), "Ошибка при обращении к словарному сервису", slog.Any("error", err))
+		s.writeError(r.Context(), w, "SERVICE_UNAVAILABLE", "Словарный сервис недоступен", http.StatusServiceUnavailable)
 		return
 	}
 	defer resp.Body.Close()
@@ -62,8 +63,8 @@ func (s *Server) handleTranslate(w http.ResponseWriter, r *http.Request) {
 	// Чтение тела ответа
 	respBodyBytes, err := io.ReadAll(resp.Body)
 	if err != nil {
-		s.Logger.Error("Ошибка чтения ответа от словарного сервиса", slog.Any("error", err))
-		s.writeError(w, "INTERNAL_ERROR", "Ошибка чтения ответа", http.StatusInternalServerError)
+		requestLogger(r.Context(), s.Logger).ErrorContext(r.Context(), "Ошибка чтения ответа от словарного сервиса", slog.Any("error", err))
+		s.writeError(r.Context(), w, "INTERNAL_ERROR", "Ошибка чтения ответа", http.StatusInternalServerError)
 		return
 	}
 
@@ -71,13 +72,13 @@ func (s *Server) handleTranslate(w http.ResponseWriter, r *http.Request) {
 	if resp.StatusCode >= 400 {
 		var errorResp models.TranslateResponse
 		if err := json.Unmarshal(respBodyBytes, &errorResp); err == nil && errorResp.Error != nil {
-			s.Logger.Warn("Словарный сервис вернул ошибку",
+			requestLogger(r.Context(), s.Logger).WarnContext(r.Context(), "Словарный сервис вернул ошибку",
 				slog.Int("status_code", resp.StatusCode),
 				slog.String("error_code", errorResp.Error.Code),
 				slog.String("error_message", errorResp.Error.Message),
 			)
 		} else {
-			s.Logger.Warn("Словарный сервис вернул ошибку",
+			requestLogger(r.Context(), s.Logger).WarnContext(r.Context(), "Словарный сервис вернул ошибку",
 				slog.Int("status_code", resp.StatusCode),
 				slog.String("response", string(respBodyBytes)),
 			)
@@ -95,7 +96,7 @@ func (s *Server) handleTranslate(w http.ResponseWriter, r *http.Request) {
 
 	// Запись тела ответа
 	if _, err := w.Write(respBodyBytes); err != nil {
-		s.Logger.Error("Ошибка записи ответа", slog.Any("error", err))
+		requestLogger(r.Context(), s.Logger).ErrorContext(r.Context(), "Ошибка записи ответа", slog.Any("error", err))
 	}
 }
 
@@ -103,29 +104,17 @@ func (s *Server) handleTranslate(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleLanguages(w http.ResponseWriter, r *http.Request) {
 	// Проверка метода
 	if r.Method != http.MethodGet {
-		s.writeError(w, "METHOD_NOT_ALLOWED", "Разрешен только GET метод", http.StatusMethodNotAllowed)
+		s.writeError(r.Context(), w, "METHOD_NOT_ALLOWED", "Разрешен только GET метод", http.StatusMethodNotAllowed)
 		return
 	}
 
-	s.Logger.Debug("Запрос списка языков")
+	requestLogger(r.Context(), s.Logger).DebugContext(r.Context(), "Запрос списка языков")
 
 	// Попытка получить данные от словарного сервиса
-	resp, err := s.httpClient.Get(s.config.DictionaryServiceURL + "/api/v1/languages")
+	resp, err := s.forwardToDictionary(r)
 	if err != nil {
-		// Возвращаем мок-данные, если словарный сервис недоступен
-		s.Logger.Warn("Словарный сервис недоступен, возвращаем мок-данные", slog.Any("error", err))
-		response := models.LanguagesResponse{
-			Languages: []models.LanguageInfo{
-				{Code: "en", Name: "English"},
-				{Code: "ru", Name: "Russian"},
-				{Code: "zh", Name: "Chinese"},
-			},
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		if err := json.NewEncoder(w).Encode(response); err != nil {
-			s.Logger.Error("Ошибка кодирования мок-ответа", slog.Any("error", err))
-		}
+		requestLogger(r.Context(), s.Logger).ErrorContext(r.Context(), "Ошибка при обращении к словарному сервису", slog.Any("error", err))
+		s.writeError(r.Context(), w, "SERVICE_UNAVAILABLE", "Словарный сервис недоступен", http.StatusServiceUnavailable)
 		return
 	}
 	defer resp.Body.Close()
@@ -133,9 +122,8 @@ func (s *Server) handleLanguages(w http.ResponseWriter, r *http.Request) {
 	// Чтение тела ответа
 	respBodyBytes, err := io.ReadAll(resp.Body)
 	if err != nil {
-		s.Logger.Error("Ошибка чтения ответа от словарного сервиса", slog.Any("error", err))
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusInternalServerError)
+		requestLogger(r.Context(), s.Logger).ErrorContext(r.Context(), "Ошибка чтения ответа от словарного сервиса", slog.Any("error", err))
+		s.writeError(r.Context(), w, "INTERNAL_ERROR", "Ошибка чтения ответа", http.StatusInternalServerError)
 		return
 	}
 
@@ -143,13 +131,13 @@ func (s *Server) handleLanguages(w http.ResponseWriter, r *http.Request) {
 	if resp.StatusCode >= 400 {
 		var errorResp models.LanguagesResponse
 		if err := json.Unmarshal(respBodyBytes, &errorResp); err == nil && errorResp.Error != nil {
-			s.Logger.Warn("Словарный сервис вернул ошибку",
+			requestLogger(r.Context(), s.Logger).WarnContext(r.Context(), "Словарный сервис вернул ошибку",
 				slog.Int("status_code", resp.StatusCode),
 				slog.String("error_code", errorResp.Error.Code),
 				slog.String("error_message", errorResp.Error.Message),
 			)
 		} else {
-			s.Logger.Warn("Словарный сервис вернул ошибку",
+			requestLogger(r.Context(), s.Logger).WarnContext(r.Context(), "Словарный сервис вернул ошибку",
 				slog.Int("status_code", resp.StatusCode),
 				slog.String("response", string(respBodyBytes)),
 			)
@@ -160,7 +148,7 @@ func (s *Server) handleLanguages(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(resp.StatusCode)
 	if _, err := w.Write(respBodyBytes); err != nil {
-		s.Logger.Error("Ошибка копирования ответа", slog.Any("error", err))
+		requestLogger(r.Context(), s.Logger).ErrorContext(r.Context(), "Ошибка копирования ответа", slog.Any("error", err))
 	}
 }
 
@@ -168,25 +156,17 @@ func (s *Server) handleLanguages(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleTopics(w http.ResponseWriter, r *http.Request) {
 	// Проверка метода
 	if r.Method != http.MethodGet {
-		s.writeError(w, "METHOD_NOT_ALLOWED", "Разрешен только GET метод", http.StatusMethodNotAllowed)
+		s.writeError(r.Context(), w, "METHOD_NOT_ALLOWED", "Разрешен только GET метод", http.StatusMethodNotAllowed)
 		return
 	}
 
-	s.Logger.Debug("Запрос списка тем")
+	requestLogger(r.Context(), s.Logger).DebugContext(r.Context(), "Запрос списка тем")
 
 	// Попытка получить данные от словарного сервиса
-	resp, err := s.httpClient.Get(s.config.DictionaryServiceURL + "/api/v1/topics")
+	resp, err := s.forwardToDictionary(r)
 	if err != nil {
-		// Возвращаем мок-данные, если словарный сервис недоступен
-		s.Logger.Warn("Словарный сервис недоступен, возвращаем мок-темы", slog.Any("error", err))
-		response := models.TopicsResponse{
-			Topics: []string{"animals", "food", "greetings", "family", "colors"},
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		if err := json.NewEncoder(w).Encode(response); err != nil {
-			s.Logger.Error("Ошибка кодирования мок-ответа", slog.Any("error", err))
-		}
+		requestLogger(r.Context(), s.Logger).ErrorContext(r.Context(), "Ошибка при обращении к словарному сервису", slog.Any("error", err))
+		s.writeError(r.Context(), w, "SERVICE_UNAVAILABLE", "Словарный сервис недоступен", http.StatusServiceUnavailable)
 		return
 	}
 	defer resp.Body.Close()
@@ -194,9 +174,8 @@ func (s *Server) handleTopics(w http.ResponseWriter, r *http.Request) {
 	// Чтение тела ответа
 	respBodyBytes, err := io.ReadAll(resp.Body)
 	if err != nil {
-		s.Logger.Error("Ошибка чтения ответа от словарного сервиса", slog.Any("error", err))
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusInternalServerError)
+		requestLogger(r.Context(), s.Logger).ErrorContext(r.Context(), "Ошибка чтения ответа от словарного сервиса", slog.Any("error", err))
+		s.writeError(r.Context(), w, "INTERNAL_ERROR", "Ошибка чтения ответа", http.StatusInternalServerError)
 		return
 	}
 
@@ -204,13 +183,13 @@ func (s *Server) handleTopics(w http.ResponseWriter, r *http.Request) {
 	if resp.StatusCode >= 400 {
 		var errorResp models.TopicsResponse
 		if err := json.Unmarshal(respBodyBytes, &errorResp); err == nil && errorResp.Error != nil {
-			s.Logger.Warn("Словарный сервис вернул ошибку",
+			requestLogger(r.Context(), s.Logger).WarnContext(r.Context(), "Словарный сервис вернул ошибку",
 				slog.Int("status_code", resp.StatusCode),
 				slog.String("error_code", errorResp.Error.Code),
 				slog.String("error_message", errorResp.Error.Message),
 			)
 		} else {
-			s.Logger.Warn("Словарный сервис вернул ошибку",
+			requestLogger(r.Context(), s.Logger).WarnContext(r.Context(), "Словарный сервис вернул ошибку",
 				slog.Int("status_code", resp.StatusCode),
 				slog.String("response", string(respBodyBytes)),
 			)
@@ -221,7 +200,7 @@ func (s *Server) handleTopics(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(resp.StatusCode)
 	if _, err := w.Write(respBodyBytes); err != nil {
-		s.Logger.Error("Ошибка копирования ответа", slog.Any("error", err))
+		requestLogger(r.Context(), s.Logger).ErrorContext(r.Context(), "Ошибка копирования ответа", slog.Any("error", err))
 	}
 }
 
@@ -229,16 +208,16 @@ func (s *Server) handleTopics(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	// Проверка метода
 	if r.Method != http.MethodGet {
-		s.writeError(w, "METHOD_NOT_ALLOWED", "Разрешен только GET метод", http.StatusMethodNotAllowed)
+		s.writeError(r.Context(), w, "METHOD_NOT_ALLOWED", "Разрешен только GET метод", http.StatusMethodNotAllowed)
 		return
 	}
 
-	s.Logger.Debug("Запрос проверки здоровья")
+	requestLogger(r.Context(), s.Logger).DebugContext(r.Context(), "Запрос проверки здоровья")
 
 	// Проверка доступности словарного сервиса
-	resp, err := s.httpClient.Get(s.config.DictionaryServiceURL + "/api/v1/health")
+	resp, err := s.forwardToDictionary(r)
 	if err != nil {
-		s.Logger.Warn("Проверка здоровья не удалась: словарный сервис недоступен", slog.Any("error", err))
+		requestLogger(r.Context(), s.Logger).WarnContext(r.Context(), "Проверка здоровья не удалась: словарный сервис недоступен", slog.Any("error", err))
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusServiceUnavailable)
 		response := models.HealthResponse{
@@ -246,7 +225,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 			Service2: "unavailable",
 		}
 		if err := json.NewEncoder(w).Encode(response); err != nil {
-			s.Logger.Error("Ошибка кодирования ответа", slog.Any("error", err))
+			requestLogger(r.Context(), s.Logger).ErrorContext(r.Context(), "Ошибка кодирования ответа", slog.Any("error", err))
 		}
 		return
 	}
@@ -255,7 +234,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	// Чтение тела ответа
 	respBodyBytes, err := io.ReadAll(resp.Body)
 	if err != nil {
-		s.Logger.Error("Ошибка чтения ответа от словарного сервиса", slog.Any("error", err))
+		requestLogger(r.Context(), s.Logger).ErrorContext(r.Context(), "Ошибка чтения ответа от словарного сервиса", slog.Any("error", err))
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusInternalServerError)
 		return
@@ -263,7 +242,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 	// Логируем ошибку от второго сервиса если есть
 	if resp.StatusCode >= 400 {
-		s.Logger.Warn("Словарный сервис вернул ошибку при проверке здоровья",
+		requestLogger(r.Context(), s.Logger).WarnContext(r.Context(), "Словарный сервис вернул ошибку при проверке здоровья",
 			slog.Int("status_code", resp.StatusCode),
 			slog.String("response", string(respBodyBytes)),
 		)
@@ -272,7 +251,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	// Декодирование ответа от словарного сервиса
 	var dictHealth models.HealthResponse
 	if err := json.Unmarshal(respBodyBytes, &dictHealth); err != nil {
-		s.Logger.Error("Ошибка декодирования ответа словарного сервиса", slog.Any("error", err))
+		requestLogger(r.Context(), s.Logger).ErrorContext(r.Context(), "Ошибка декодирования ответа словарного сервиса", slog.Any("error", err))
 		dictHealth.Status = "unknown"
 	}
 
@@ -290,7 +269,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		Service2: dictHealth.Status,
 	}
 	if err := json.NewEncoder(w).Encode(response); err != nil {
-		s.Logger.Error("Ошибка кодирования ответа", slog.Any("error", err))
+		requestLogger(r.Context(), s.Logger).ErrorContext(r.Context(), "Ошибка кодирования ответа", slog.Any("error", err))
 	}
 }
 
@@ -298,30 +277,30 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleTopicWords(w http.ResponseWriter, r *http.Request) {
 	// Проверка метода
 	if r.Method != http.MethodPost {
-		s.writeError(w, "METHOD_NOT_ALLOWED", "Разрешен только POST метод", http.StatusMethodNotAllowed)
+		s.writeError(r.Context(), w, "METHOD_NOT_ALLOWED", "Разрешен только POST метод", http.StatusMethodNotAllowed)
 		return
 	}
 
 	// Чтение тела запроса
 	bodyBytes, err := io.ReadAll(r.Body)
 	if err != nil {
-		s.Logger.Warn("Ошибка чтения тела запроса", slog.Any("error", err))
-		s.writeError(w, "INVALID_JSON", "Неверный формат запроса", http.StatusBadRequest)
+		requestLogger(r.Context(), s.Logger).WarnContext(r.Context(), "Ошибка чтения тела запроса", slog.Any("error", err))
+		s.writeError(r.Context(), w, "INVALID_JSON", "Неверный формат запроса", http.StatusBadRequest)
 		return
 	}
 
 	// Декодирование запроса
 	var req models.TopicWordsRequest
 	if err := json.Unmarshal(bodyBytes, &req); err != nil {
-		s.Logger.Warn("Ошибка декодирования запроса", slog.Any("error", err))
-		s.writeError(w, "INVALID_JSON", "Неверный формат запроса", http.StatusBadRequest)
+		requestLogger(r.Context(), s.Logger).WarnContext(r.Context(), "Ошибка декодирования запроса", slog.Any("error", err))
+		s.writeError(r.Context(), w, "INVALID_JSON", "Неверный формат запроса", http.StatusBadRequest)
 		return
 	}
 
 	// Восстановление тела запроса для пересылки
 	r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
 
-	s.Logger.Debug("Запрос слов по теме",
+	requestLogger(r.Context(), s.Logger).DebugContext(r.Context(), "Запрос слов по теме",
 		slog.String("topic", req.Topic),
 		slog.Any("languages", req.Languages),
 	)
@@ -329,8 +308,8 @@ func (s *Server) handleTopicWords(w http.ResponseWriter, r *http.Request) {
 	// Перенаправление запроса к словарному сервису
 	resp, err := s.forwardToDictionary(r)
 	if err != nil {
-		s.Logger.Error("Ошибка при обращении к словарному сервису", slog.Any("error", err))
-		s.writeError(w, "SERVICE_UNAVAILABLE", "Словарный сервис недоступен", http.StatusServiceUnavailable)
+		requestLogger(r.Context(), s.Logger).ErrorContext(r.Context(), "Ошибка при обращении к словарному сервису", slog.Any("error", err))
+		s.writeError(r.Context(), w, "SERVICE_UNAVAILABLE", "Словарный сервис недоступен", http.StatusServiceUnavailable)
 		return
 	}
 	defer resp.Body.Close()
@@ -338,8 +317,8 @@ func (s *Server) handleTopicWords(w http.ResponseWriter, r *http.Request) {
 	// Чтение тела ответа
 	respBodyBytes, err := io.ReadAll(resp.Body)
 	if err != nil {
-		s.Logger.Error("Ошибка чтения ответа от словарного сервиса", slog.Any("error", err))
-		s.writeError(w, "INTERNAL_ERROR", "Ошибка чтения ответа", http.StatusInternalServerError)
+		requestLogger(r.Context(), s.Logger).ErrorContext(r.Context(), "Ошибка чтения ответа от словарного сервиса", slog.Any("error", err))
+		s.writeError(r.Context(), w, "INTERNAL_ERROR", "Ошибка чтения ответа", http.StatusInternalServerError)
 		return
 	}
 
@@ -347,13 +326,13 @@ func (s *Server) handleTopicWords(w http.ResponseWriter, r *http.Request) {
 	if resp.StatusCode >= 400 {
 		var errorResp models.TopicWordsResponse
 		if err := json.Unmarshal(respBodyBytes, &errorResp); err == nil && errorResp.Error != nil {
-			s.Logger.Warn("Словарный сервис вернул ошибку",
+			requestLogger(r.Context(), s.Logger).WarnContext(r.Context(), "Словарный сервис вернул ошибку",
 				slog.Int("status_code", resp.StatusCode),
 				slog.String("error_code", errorResp.Error.Code),
 				slog.String("error_message", errorResp.Error.Message),
 			)
 		} else {
-			s.Logger.Warn("Словарный сервис вернул ошибку",
+			requestLogger(r.Context(), s.Logger).WarnContext(r.Context(), "Словарный сервис вернул ошибку",
 				slog.Int("status_code", resp.StatusCode),
 				slog.String("response", string(respBodyBytes)),
 			)
@@ -368,7 +347,7 @@ func (s *Server) handleTopicWords(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(resp.StatusCode)
 	if _, err := w.Write(respBodyBytes); err != nil {
-		s.Logger.Error("Ошибка копирования ответа", slog.Any("error", err))
+		requestLogger(r.Context(), s.Logger).ErrorContext(r.Context(), "Ошибка копирования ответа", slog.Any("error", err))
 	}
 }
 
@@ -376,30 +355,30 @@ func (s *Server) handleTopicWords(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleCheckTranslation(w http.ResponseWriter, r *http.Request) {
 	// Проверка метода
 	if r.Method != http.MethodPost {
-		s.writeError(w, "METHOD_NOT_ALLOWED", "Разрешен только POST метод", http.StatusMethodNotAllowed)
+		s.writeError(r.Context(), w, "METHOD_NOT_ALLOWED", "Разрешен только POST метод", http.StatusMethodNotAllowed)
 		return
 	}
 
 	// Чтение тела запроса
 	bodyBytes, err := io.ReadAll(r.Body)
 	if err != nil {
-		s.Logger.Warn("Ошибка чтения тела запроса", slog.Any("error", err))
-		s.writeError(w, "INVALID_JSON", "Неверный формат запроса", http.StatusBadRequest)
+		requestLogger(r.Context(), s.Logger).WarnContext(r.Context(), "Ошибка чтения тела запроса", slog.Any("error", err))
+		s.writeError(r.Context(), w, "INVALID_JSON", "Неверный формат запроса", http.StatusBadRequest)
 		return
 	}
 
 	// Декодирование запроса
 	var req models.CheckTranslationRequest
 	if err := json.Unmarshal(bodyBytes, &req); err != nil {
-		s.Logger.Warn("Ошибка декодирования запроса", slog.Any("error", err))
-		s.writeError(w, "INVALID_JSON", "Неверный формат запроса", http.StatusBadRequest)
+		requestLogger(r.Context(), s.Logger).WarnContext(r.Context(), "Ошибка декодирования запроса", slog.Any("error", err))
+		s.writeError(r.Context(), w, "INVALID_JSON", "Неверный формат запроса", http.StatusBadRequest)
 		return
 	}
 
 	// Восстановление тела запроса для пересылки
 	r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
 
-	s.Logger.Debug("Запрос на проверку перевода",
+	requestLogger(r.Context(), s.Logger).DebugContext(r.Context(), "Запрос на проверку перевода",
 		slog.String("word", req.Word),
 		slog.String("translation", req.Translation),
 		slog.String("source_lang", req.SourceLang),
@@ -408,8 +387,8 @@ func (s *Server) handleCheckTranslation(w http.ResponseWriter, r *http.Request) 
 	// Перенаправление запроса к словарному сервису
 	resp, err := s.forwardToDictionary(r)
 	if err != nil {
-		s.Logger.Error("Ошибка при обращении к словарному сервису", slog.Any("error", err))
-		s.writeError(w, "SERVICE_UNAVAILABLE", "Словарный сервис недоступен", http.StatusServiceUnavailable)
+		requestLogger(r.Context(), s.Logger).ErrorContext(r.Context(), "Ошибка при обращении к словарному сервису", slog.Any("error", err))
+		s.writeError(r.Context(), w, "SERVICE_UNAVAILABLE", "Словарный сервис недоступен", http.StatusServiceUnavailable)
 		return
 	}
 	defer resp.Body.Close()
@@ -417,8 +396,8 @@ func (s *Server) handleCheckTranslation(w http.ResponseWriter, r *http.Request) 
 	// Чтение тела ответа
 	respBodyBytes, err := io.ReadAll(resp.Body)
 	if err != nil {
-		s.Logger.Error("Ошибка чтения ответа от словарного сервиса", slog.Any("error", err))
-		s.writeError(w, "INTERNAL_ERROR", "Ошибка чтения ответа", http.StatusInternalServerError)
+		requestLogger(r.Context(), s.Logger).ErrorContext(r.Context(), "Ошибка чтения ответа от словарного сервиса", slog.Any("error", err))
+		s.writeError(r.Context(), w, "INTERNAL_ERROR", "Ошибка чтения ответа", http.StatusInternalServerError)
 		return
 	}
 
@@ -426,13 +405,13 @@ func (s *Server) handleCheckTranslation(w http.ResponseWriter, r *http.Request) 
 	if resp.StatusCode >= 400 {
 		var errorResp models.CheckTranslationResponse
 		if err := json.Unmarshal(respBodyBytes, &errorResp); err == nil && errorResp.Error != nil {
-			s.Logger.Warn("Словарный сервис вернул ошибку",
+			requestLogger(r.Context(), s.Logger).WarnContext(r.Context(), "Словарный сервис вернул ошибку",
 				slog.Int("status_code", resp.StatusCode),
 				slog.String("error_code", errorResp.Error.Code),
 				slog.String("error_message", errorResp.Error.Message),
 			)
 		} else {
-			s.Logger.Warn("Словарный сервис вернул ошибку",
+			requestLogger(r.Context(), s.Logger).WarnContext(r.Context(), "Словарный сервис вернул ошибку",
 				slog.Int("status_code", resp.StatusCode),
 				slog.String("response", string(respBodyBytes)),
 			)
@@ -447,7 +426,7 @@ func (s *Server) handleCheckTranslation(w http.ResponseWriter, r *http.Request) 
 	}
 	w.WriteHeader(resp.StatusCode)
 	if _, err := w.Write(respBodyBytes); err != nil {
-		s.Logger.Error("Ошибка копирования ответа", slog.Any("error", err))
+		requestLogger(r.Context(), s.Logger).ErrorContext(r.Context(), "Ошибка копирования ответа", slog.Any("error", err))
 	}
 }
 
@@ -456,9 +435,13 @@ func (s *Server) forwardToDictionary(r *http.Request) (*http.Response, error) {
 	url := fmt.Sprintf("%s%s", s.config.DictionaryServiceURL, r.URL.Path)
 
 	// Чтение тела оригинального запроса
-	bodyBytes, err := io.ReadAll(r.Body)
-	if err != nil {
-		return nil, fmt.Errorf("не удалось прочитать тело запроса: %w", err)
+	var bodyBytes []byte
+	if r.Body != nil {
+		var err error
+		bodyBytes, err = io.ReadAll(r.Body)
+		if err != nil {
+			return nil, fmt.Errorf("не удалось прочитать тело запроса: %w", err)
+		}
 	}
 
 	// Создание нового запроса с тем же телом
@@ -500,7 +483,7 @@ func (s *Server) validateTranslateRequest(req *models.TranslateRequest) error {
 }
 
 // writeError записывает ошибку в ответ
-func (s *Server) writeError(w http.ResponseWriter, code, message string, statusCode int) {
+func (s *Server) writeError(ctx context.Context, w http.ResponseWriter, code, message string, statusCode int) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(statusCode)
 
@@ -512,6 +495,6 @@ func (s *Server) writeError(w http.ResponseWriter, code, message string, statusC
 	}
 
 	if err := json.NewEncoder(w).Encode(response); err != nil {
-		s.Logger.Error("Ошибка кодирования ошибки", slog.Any("error", err))
+		requestLogger(ctx, s.Logger).ErrorContext(ctx, "Ошибка кодирования ошибки", slog.Any("error", err))
 	}
 }

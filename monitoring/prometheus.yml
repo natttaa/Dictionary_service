@@ -10,10 +10,10 @@ scrape_configs:
     params:
       module: [http_2xx]
     static_configs:
-      - targets: ["http://host.docker.internal:8081/api/v1/health"]
+      - targets: ["http://host.docker.internal:8081/readyz"]
         labels:
           component: service1-service2-db
-      - targets: ["http://host.docker.internal:8083/api/v1/health"]
+      - targets: ["http://host.docker.internal:8083/readyz"]
         labels:
           component: service2-db
     relabel_configs:

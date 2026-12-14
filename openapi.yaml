@@ -1,0 +1,178 @@
+openapi: 3.0.3
+info:
+  title: Dictionary API
+  version: 1.0.0
+  description: Общий HTTP API прокси service1 и словарного сервиса service2.
+servers:
+  - url: http://localhost:8081
+    description: service1
+  - url: http://localhost:8083
+    description: service2
+paths:
+  /healthz:
+    get:
+      operationId: checkLiveness
+      responses:
+        '200': { description: 'HTTP server is running' }
+  /readyz:
+    get:
+      operationId: checkReadiness
+      description: service1 checks service2 readiness. service2 pings PostgreSQL and includes a JSON health report.
+      responses:
+        '200': { description: 'Dependencies are ready. service2 returns JSON. Body is empty on service1.', content: { application/json: { schema: { $ref: '#/components/schemas/Health' } } } }
+        '503': { description: 'Dependencies unavailable. service2 returns JSON. Body is empty on service1.', content: { application/json: { schema: { $ref: '#/components/schemas/Health' } } } }
+  /api/v1/health:
+    get:
+      operationId: checkHealth
+      responses:
+        '200': { description: 'Dependencies are healthy', content: { application/json: { schema: { $ref: '#/components/schemas/Health' } } } }
+        '503': { description: 'Dependencies unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Health' } } } }
+        '500': { description: 'Failed to read upstream response' }
+  /api/v1/translate:
+    post:
+      operationId: translate
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TranslateRequest' }
+      responses:
+        '200': { description: 'Translation found', content: { application/json: { schema: { $ref: '#/components/schemas/Translation' } } } }
+        '404': { description: 'Word not found', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: 'Invalid JSON or parameters', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { description: 'Operation failed', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '503': { description: 'service1 could not reach service2', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+  /api/v1/languages:
+    get:
+      operationId: listLanguages
+      responses:
+        '200': { description: 'Supported languages', content: { application/json: { schema: { $ref: '#/components/schemas/Languages' } } } }
+        '500': { description: 'Operation failed', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '503': { description: 'service1 could not reach service2', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+  /api/v1/topics:
+    get:
+      operationId: listTopics
+      responses:
+        '200': { description: 'Available topics', content: { application/json: { schema: { $ref: '#/components/schemas/Topics' } } } }
+        '500': { description: 'Operation failed', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '503': { description: 'service1 could not reach service2', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+  /api/v1/topics/words:
+    post:
+      operationId: listTopicWords
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TopicWordsRequest' }
+      responses:
+        '200': { description: 'Words for the topic', content: { application/json: { schema: { $ref: '#/components/schemas/TopicWords' } } } }
+        '400': { description: 'Invalid JSON or parameters', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { description: 'Operation failed', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '503': { description: 'service1 could not reach service2', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+  /api/v1/check-translation:
+    post:
+      operationId: checkTranslation
+      description: service2 may include the translations map. The translation submitted by the caller is optional.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CheckRequest' }
+      responses:
+        '200': { description: 'Dictionary translation for comparison', content: { application/json: { schema: { $ref: '#/components/schemas/CheckResult' } } } }
+        '404': { description: 'Word not found', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: 'Invalid JSON or parameters', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { description: 'Operation failed', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '503': { description: 'service1 could not reach service2', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+  /metrics:
+    get:
+      operationId: getMetrics
+      responses:
+        '200':
+          description: Prometheus exposition
+          content:
+            text/plain:
+              schema: { type: string }
+components:
+  schemas:
+    LanguageCode: { type: string, enum: [ru, en, zh] }
+    TranslateRequest:
+      type: object
+      required: [word, source_lang, target_lang]
+      properties:
+        word: { type: string, minLength: 1 }
+        source_lang: { $ref: '#/components/schemas/LanguageCode' }
+        target_lang: { $ref: '#/components/schemas/LanguageCode' }
+    TopicWordsRequest:
+      type: object
+      required: [topic, languages]
+      properties:
+        topic: { type: string, minLength: 1 }
+        languages: { type: array, minItems: 1, items: { $ref: '#/components/schemas/LanguageCode' } }
+    CheckRequest:
+      type: object
+      required: [word, source_lang]
+      properties:
+        word: { type: string, minLength: 1 }
+        source_lang: { $ref: '#/components/schemas/LanguageCode' }
+        translation: { type: string }
+    Translation:
+      type: object
+      required: [translation]
+      properties:
+        translation: { type: string }
+    CheckResult:
+      type: object
+      properties:
+        translation: { type: string }
+        translations: { $ref: '#/components/schemas/Translations' }
+    Translations:
+      type: object
+      additionalProperties: { type: string }
+    TopicWords:
+      type: object
+      required: [topic, words]
+      properties:
+        topic: { type: string }
+        words:
+          type: array
+          nullable: true
+          items:
+            type: object
+            required: [translations]
+            properties:
+              translations: { $ref: '#/components/schemas/Translations' }
+    Topics:
+      type: object
+      required: [topics]
+      properties:
+        topics: { type: array, nullable: true, items: { type: string } }
+    Languages:
+      type: object
+      required: [languages]
+      properties:
+        languages:
+          type: array
+          items:
+            type: object
+            required: [code, name]
+            properties:
+              code: { $ref: '#/components/schemas/LanguageCode' }
+              name: { type: string }
+    Health:
+      type: object
+      required: [status, service2]
+      properties:
+        status: { type: string, enum: [healthy, unhealthy] }
+        service2: { type: string }
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        translation: { type: string }
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }

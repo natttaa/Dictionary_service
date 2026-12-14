@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"dictionary-service/models"
 	"encoding/json"
 	"errors"
@@ -15,28 +16,28 @@ import (
 // handleTranslate обрабатывает запросы на перевод слова
 func (s *Server) handleTranslate(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		s.writeError(w, "METHOD_NOT_ALLOWED", "Разрешен только POST метод", http.StatusMethodNotAllowed)
+		s.writeError(r.Context(), w, "METHOD_NOT_ALLOWED", "Разрешен только POST метод", http.StatusMethodNotAllowed)
 		return
 	}
 
 	var req models.TranslateRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		s.logger.Warn("Ошибка декодирования запроса", slog.Any("error", err))
-		s.writeError(w, "INVALID_JSON", "Неверный формат запроса", http.StatusBadRequest)
+		requestLogger(r.Context(), s.logger).WarnContext(r.Context(), "Ошибка декодирования запроса", slog.Any("error", err))
+		s.writeError(r.Context(), w, "INVALID_JSON", "Неверный формат запроса", http.StatusBadRequest)
 		return
 	}
 
 	if req.SourceLang == "" || req.TargetLang == "" || req.Word == "" {
-		s.writeError(w, "MISSING_PARAMS", "Поля source_lang, target_lang и word обязательны", http.StatusBadRequest)
+		s.writeError(r.Context(), w, "MISSING_PARAMS", "Поля source_lang, target_lang и word обязательны", http.StatusBadRequest)
 		return
 	}
 
 	if !isValidLang(req.SourceLang) || !isValidLang(req.TargetLang) {
-		s.writeError(w, "UNSUPPORTED_LANG", "Поддерживаются языки: ru, en, zh", http.StatusBadRequest)
+		s.writeError(r.Context(), w, "UNSUPPORTED_LANG", "Поддерживаются языки: ru, en, zh", http.StatusBadRequest)
 		return
 	}
 
-	s.logger.Info("Перевод:",
+	requestLogger(r.Context(), s.logger).InfoContext(r.Context(), "Перевод:",
 		slog.String("source_lang", req.SourceLang),
 		slog.String("target_lang", req.TargetLang),
 		slog.String("word", req.Word),
@@ -51,22 +52,22 @@ func (s *Server) handleTranslate(w http.ResponseWriter, r *http.Request) {
 	err := s.queryRow(r.Context(), "translate", query, req.Word).Scan(&translation)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			s.logger.Warn("Слово не найдено в словаре",
+			requestLogger(r.Context(), s.logger).WarnContext(r.Context(), "Слово не найдено в словаре",
 				slog.String("word", req.Word),
 				slog.String("source_lang", req.SourceLang),
 			)
-			s.writeError(w, "WORD_NOT_FOUND", "Слово не найдено в словаре", http.StatusNotFound)
+			s.writeError(r.Context(), w, "WORD_NOT_FOUND", "Слово не найдено в словаре", http.StatusNotFound)
 		} else {
-			s.logger.Error("Ошибка запроса перевода",
+			requestLogger(r.Context(), s.logger).ErrorContext(r.Context(), "Ошибка запроса перевода",
 				slog.String("word", req.Word),
 				slog.Any("error", err),
 			)
-			s.writeError(w, "INTERNAL_ERROR", "Ошибка получения перевода", http.StatusInternalServerError)
+			s.writeError(r.Context(), w, "INTERNAL_ERROR", "Ошибка получения перевода", http.StatusInternalServerError)
 		}
 		return
 	}
 
-	s.logger.Info("Перевод: ",
+	requestLogger(r.Context(), s.logger).InfoContext(r.Context(), "Перевод: ",
 		slog.String("word", req.Word),
 		slog.String("translation", translation),
 	)
@@ -81,11 +82,11 @@ func (s *Server) handleTranslate(w http.ResponseWriter, r *http.Request) {
 // handleLanguages возвращает список поддерживаемых языков
 func (s *Server) handleLanguages(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		s.writeError(w, "METHOD_NOT_ALLOWED", "Разрешен только GET метод", http.StatusMethodNotAllowed)
+		s.writeError(r.Context(), w, "METHOD_NOT_ALLOWED", "Разрешен только GET метод", http.StatusMethodNotAllowed)
 		return
 	}
 
-	s.logger.Debug("Запрос списка языков")
+	requestLogger(r.Context(), s.logger).DebugContext(r.Context(), "Запрос списка языков")
 
 	response := models.LanguagesResponse{
 		Languages: []models.LanguageInfo{
@@ -103,16 +104,16 @@ func (s *Server) handleLanguages(w http.ResponseWriter, r *http.Request) {
 // handleTopics возвращает список уникальных тем из БД
 func (s *Server) handleTopics(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		s.writeError(w, "METHOD_NOT_ALLOWED", "Разрешен только GET метод", http.StatusMethodNotAllowed)
+		s.writeError(r.Context(), w, "METHOD_NOT_ALLOWED", "Разрешен только GET метод", http.StatusMethodNotAllowed)
 		return
 	}
 
-	s.logger.Debug("Запрос списка тем")
+	requestLogger(r.Context(), s.logger).DebugContext(r.Context(), "Запрос списка тем")
 
 	rows, err := s.queryRows(r.Context(), "list_topics", `SELECT DISTINCT category FROM dictionary.dictionary_table ORDER BY category`)
 	if err != nil {
-		s.logger.Error("Ошибка запроса тем", slog.Any("error", err))
-		s.writeError(w, "INTERNAL_ERROR", "Ошибка получения тем", http.StatusInternalServerError)
+		requestLogger(r.Context(), s.logger).ErrorContext(r.Context(), "Ошибка запроса тем", slog.Any("error", err))
+		s.writeError(r.Context(), w, "INTERNAL_ERROR", "Ошибка получения тем", http.StatusInternalServerError)
 		return
 	}
 	defer rows.Close()
@@ -121,15 +122,15 @@ func (s *Server) handleTopics(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var topic string
 		if err := rows.Scan(&topic); err != nil {
-			s.logger.Error("Ошибка сканирования темы", slog.Any("error", err))
+			requestLogger(r.Context(), s.logger).ErrorContext(r.Context(), "Ошибка сканирования темы", slog.Any("error", err))
 			continue
 		}
 		topics = append(topics, topic)
 	}
 
 	if err := rows.Err(); err != nil {
-		s.logger.Error("Ошибка итерации тем", slog.Any("error", err))
-		s.writeError(w, "INTERNAL_ERROR", "Ошибка получения тем", http.StatusInternalServerError)
+		requestLogger(r.Context(), s.logger).ErrorContext(r.Context(), "Ошибка итерации тем", slog.Any("error", err))
+		s.writeError(r.Context(), w, "INTERNAL_ERROR", "Ошибка получения тем", http.StatusInternalServerError)
 		return
 	}
 
@@ -141,30 +142,30 @@ func (s *Server) handleTopics(w http.ResponseWriter, r *http.Request) {
 // handleTopicWords возвращает слова по теме для указанных языков
 func (s *Server) handleTopicWords(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		s.writeError(w, "METHOD_NOT_ALLOWED", "Разрешен только POST метод", http.StatusMethodNotAllowed)
+		s.writeError(r.Context(), w, "METHOD_NOT_ALLOWED", "Разрешен только POST метод", http.StatusMethodNotAllowed)
 		return
 	}
 
 	var req models.TopicWordsRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		s.logger.Warn("Ошибка декодирования запроса", slog.Any("error", err))
-		s.writeError(w, "INVALID_JSON", "Неверный формат запроса", http.StatusBadRequest)
+		requestLogger(r.Context(), s.logger).WarnContext(r.Context(), "Ошибка декодирования запроса", slog.Any("error", err))
+		s.writeError(r.Context(), w, "INVALID_JSON", "Неверный формат запроса", http.StatusBadRequest)
 		return
 	}
 
 	if req.Topic == "" || len(req.Languages) == 0 {
-		s.writeError(w, "MISSING_PARAMS", "Поля topic и languages обязательны", http.StatusBadRequest)
+		s.writeError(r.Context(), w, "MISSING_PARAMS", "Поля topic и languages обязательны", http.StatusBadRequest)
 		return
 	}
 
 	for _, lang := range req.Languages {
 		if !isValidLang(lang) {
-			s.writeError(w, "UNSUPPORTED_LANG", "Поддерживаются языки: ru, en, zh", http.StatusBadRequest)
+			s.writeError(r.Context(), w, "UNSUPPORTED_LANG", "Поддерживаются языки: ru, en, zh", http.StatusBadRequest)
 			return
 		}
 	}
 
-	s.logger.Debug("Запрос слов по теме",
+	requestLogger(r.Context(), s.logger).DebugContext(r.Context(), "Запрос слов по теме",
 		slog.String("topic", req.Topic),
 		slog.Any("languages", req.Languages),
 	)
@@ -179,8 +180,8 @@ func (s *Server) handleTopicWords(w http.ResponseWriter, r *http.Request) {
 
 	rows, err := s.queryRows(r.Context(), "topic_words", query, req.Topic)
 	if err != nil {
-		s.logger.Error("Ошибка запроса слов по теме", slog.Any("error", err))
-		s.writeError(w, "INTERNAL_ERROR", "Ошибка получения слов по теме", http.StatusInternalServerError)
+		requestLogger(r.Context(), s.logger).ErrorContext(r.Context(), "Ошибка запроса слов по теме", slog.Any("error", err))
+		s.writeError(r.Context(), w, "INTERNAL_ERROR", "Ошибка получения слов по теме", http.StatusInternalServerError)
 		return
 	}
 	defer rows.Close()
@@ -194,7 +195,7 @@ func (s *Server) handleTopicWords(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if err := rows.Scan(ptrs...); err != nil {
-			s.logger.Error("Ошибка сканирования строки", slog.Any("error", err))
+			requestLogger(r.Context(), s.logger).ErrorContext(r.Context(), "Ошибка сканирования строки", slog.Any("error", err))
 			continue
 		}
 
@@ -209,8 +210,8 @@ func (s *Server) handleTopicWords(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := rows.Err(); err != nil {
-		s.logger.Error("Ошибка итерации слов", slog.Any("error", err))
-		s.writeError(w, "INTERNAL_ERROR", "Ошибка получения слов по теме", http.StatusInternalServerError)
+		requestLogger(r.Context(), s.logger).ErrorContext(r.Context(), "Ошибка итерации слов", slog.Any("error", err))
+		s.writeError(r.Context(), w, "INTERNAL_ERROR", "Ошибка получения слов по теме", http.StatusInternalServerError)
 		return
 	}
 
@@ -225,28 +226,28 @@ func (s *Server) handleTopicWords(w http.ResponseWriter, r *http.Request) {
 // handleCheckTranslation проверяет правильность перевода пользователя
 func (s *Server) handleCheckTranslation(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		s.writeError(w, "METHOD_NOT_ALLOWED", "Разрешен только POST метод", http.StatusMethodNotAllowed)
+		s.writeError(r.Context(), w, "METHOD_NOT_ALLOWED", "Разрешен только POST метод", http.StatusMethodNotAllowed)
 		return
 	}
 
 	var req models.CheckTranslationRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		s.logger.Warn("Ошибка декодирования запроса", slog.Any("error", err))
-		s.writeError(w, "INVALID_JSON", "Неверный формат запроса", http.StatusBadRequest)
+		requestLogger(r.Context(), s.logger).WarnContext(r.Context(), "Ошибка декодирования запроса", slog.Any("error", err))
+		s.writeError(r.Context(), w, "INVALID_JSON", "Неверный формат запроса", http.StatusBadRequest)
 		return
 	}
 
 	if req.Word == "" || req.SourceLang == "" {
-		s.writeError(w, "MISSING_PARAMS", "Поля word и source_lang обязательны", http.StatusBadRequest)
+		s.writeError(r.Context(), w, "MISSING_PARAMS", "Поля word и source_lang обязательны", http.StatusBadRequest)
 		return
 	}
 
 	if !isValidLang(req.SourceLang) {
-		s.writeError(w, "UNSUPPORTED_LANG", "Поддерживаются языки: ru, en, zh", http.StatusBadRequest)
+		s.writeError(r.Context(), w, "UNSUPPORTED_LANG", "Поддерживаются языки: ru, en, zh", http.StatusBadRequest)
 		return
 	}
 
-	s.logger.Info("Проверка перевода: payload",
+	requestLogger(r.Context(), s.logger).InfoContext(r.Context(), "Проверка перевода: payload",
 		slog.String("word", req.Word),
 		slog.String("user_translation", req.Translation),
 		slog.String("source_lang", req.SourceLang),
@@ -276,17 +277,17 @@ func (s *Server) handleCheckTranslation(w http.ResponseWriter, r *http.Request) 
 	err := s.queryRow(r.Context(), "check_translation", query, req.Word).Scan(ptrs...)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			s.logger.Warn("Слово не найдено в словаре",
+			requestLogger(r.Context(), s.logger).WarnContext(r.Context(), "Слово не найдено в словаре",
 				slog.String("word", req.Word),
 				slog.String("source_lang", req.SourceLang),
 			)
-			s.writeError(w, "WORD_NOT_FOUND", "Слово не найдено в словаре", http.StatusNotFound)
+			s.writeError(r.Context(), w, "WORD_NOT_FOUND", "Слово не найдено в словаре", http.StatusNotFound)
 		} else {
-			s.logger.Error("Ошибка запроса проверки перевода",
+			requestLogger(r.Context(), s.logger).ErrorContext(r.Context(), "Ошибка запроса проверки перевода",
 				slog.String("word", req.Word),
 				slog.Any("error", err),
 			)
-			s.writeError(w, "INTERNAL_ERROR", "Ошибка проверки перевода", http.StatusInternalServerError)
+			s.writeError(r.Context(), w, "INTERNAL_ERROR", "Ошибка проверки перевода", http.StatusInternalServerError)
 		}
 		return
 	}
@@ -298,7 +299,7 @@ func (s *Server) handleCheckTranslation(w http.ResponseWriter, r *http.Request) 
 
 	correct := pickCorrectTranslation(req.Translation, translations)
 
-	s.logger.Info("Проверка перевода: результат",
+	requestLogger(r.Context(), s.logger).InfoContext(r.Context(), "Проверка перевода: результат",
 		slog.String("word", req.Word),
 		slog.String("user_translation", req.Translation),
 		slog.String("correct_translation", correct),
@@ -371,14 +372,14 @@ func detectLang(s string) string {
 // GET /api/v1/health
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		s.writeError(w, "METHOD_NOT_ALLOWED", "Разрешен только GET метод", http.StatusMethodNotAllowed)
+		s.writeError(r.Context(), w, "METHOD_NOT_ALLOWED", "Разрешен только GET метод", http.StatusMethodNotAllowed)
 		return
 	}
 
-	s.logger.Debug("Запрос проверки здоровья")
+	requestLogger(r.Context(), s.logger).DebugContext(r.Context(), "Запрос проверки здоровья")
 
 	if err := s.db.Ping(r.Context()); err != nil {
-		s.logger.Warn("БД недоступна", slog.Any("error", err))
+		requestLogger(r.Context(), s.logger).WarnContext(r.Context(), "БД недоступна", slog.Any("error", err))
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusServiceUnavailable)
 		json.NewEncoder(w).Encode(models.HealthResponse{
@@ -397,7 +398,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 // writeError записывает JSON-ошибку в ответ
-func (s *Server) writeError(w http.ResponseWriter, code, message string, statusCode int) {
+func (s *Server) writeError(ctx context.Context, w http.ResponseWriter, code, message string, statusCode int) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(statusCode)
 
@@ -409,7 +410,7 @@ func (s *Server) writeError(w http.ResponseWriter, code, message string, statusC
 	}
 
 	if err := json.NewEncoder(w).Encode(response); err != nil {
-		s.logger.Error("Ошибка кодирования ошибки", slog.Any("error", err))
+		requestLogger(ctx, s.logger).ErrorContext(ctx, "Ошибка кодирования ошибки", slog.Any("error", err))
 	}
 }
 
